@@ -22,8 +22,8 @@ docker compose up -d
 先在已有 MinIO/RustFS 中创建 images 桶和专用 Access Key / Secret Key，限制权限至实际业务桶。
 
 ```sh
-docker compose exec picgo picgo set uploader s3
-docker compose exec picgo picgo use uploader s3
+docker compose exec picgo picgo set uploader aws-s3 rustfs
+docker compose exec picgo picgo use uploader aws-s3 rustfs
 docker compose restart picgo
 ```
 
@@ -40,9 +40,11 @@ docker compose restart picgo
 | rejectUnauthorized | true |
 | acl | private（以实际 S3 实现支持为准） |
 | uploadPath | `{year}/{month}/{sha256}.{extName}` |
-| outputURLPattern | `https://img.example.com/{bucket}/{path}` |
+| outputURLPattern | `https://img.example.com/{path}` |
 
 若 S3 和 PicGo 不在同一 Docker 网络，应使用容器可达的 LAN 地址，不能使用 127.0.0.1 或未解析的容器名称。自签名证书建议通过 NODE_EXTRA_CA_CERTS 配置受信 CA。RustFS 的 ACL 兼容性依版本而定，先做实际上传测试。
+
+S3 插件 npm 名为 picgo-plugin-s3，实际 uploader ID 为 aws-s3。上面创建名为 rustfs 的配置，MinIO 可类似创建名为 minio 的配置。启用 Path Style 时，v1.5.2 源码的 {path} 已经包含桶名称，因此不要再额外拼接 {bucket}，否则会产生重复路径。自定义域名仅改变返回 URL，需自行配置 DNS 与反代。
 
 私有桶返回的 URL 不是预签名 URL；应使用独立鉴权读取网关，或按业务需求设置受限的读取策略。不要将整个存储服务公开。默认图床可能为 PicGo Cloud，完成 S3 配置之前不要发送私密图片。
 
