@@ -1,0 +1,68 @@
+name: Build and publish Docker image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Build smoke test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: picgo-core-docker:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test HTTP server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid=$(docker run -d -e PICGO_SERVER_SECRET=ci-smoke-token -p 127.0.0.1:36677:36677 picgo-core-docker:smoke)
+          trap 'docker logs "$cid" || true; docker rm -f "$cid" >/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS -X POST http://127.0.0.1:36677/heartbeat | jq -e '.success == true and .result == "alive"'; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS -X POST http://127.0.0.1:36677/heartbeat | jq -e '.success == true and .result == "alive"'
+          code=$(curl -sS -o /tmp/picgo-denied.json -w '%{http_code}' -X POST http://127.0.0.1:36677/upload)
+          test "$code" = 401
+          docker exec "$cid" node -e 'if(process.getuid()===0)process.exit(1); require("/home/node/.picgo/node_modules/picgo-plugin-s3")'
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/w101723/picgo-core-docker:latest
+            ghcr.io/w101723/picgo-core-docker:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
