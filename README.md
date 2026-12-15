@@ -8,7 +8,9 @@
 git clone https://github.com/w101723/PicGo-Core-Docker.git
 cd PicGo-Core-Docker
 umask 077
-printf 'PICGO_SERVER_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+cp .env.example .env
+# 编辑 .env，填入 API token（openssl rand -hex 32）、S3 地址和凭证
+chmod 600 .env
 docker compose pull
 docker compose up -d
 ```
@@ -17,36 +19,44 @@ docker compose up -d
 
 若 GHCR 包尚未公开，请由仓库所有者在包设置中调整可见性，或使用具备只读包权限的令牌登录 GHCR 后拉取。
 
-## S3 配置
+## S3 环境变量配置
 
-先在已有 MinIO/RustFS 中创建 images 桶和专用 Access Key / Secret Key，限制权限至实际业务桶。
+先创建 S3 桶和专用 Access Key / Secret Key。编辑宿主机 .env 文件，不必进入容器：
 
-```sh
-docker compose exec picgo picgo set uploader aws-s3 rustfs
-docker compose exec picgo picgo use uploader aws-s3 rustfs
-docker compose restart picgo
+```dotenv
+PICGO_SERVER_SECRET=replace-with-random-token
+S3_ENDPOINT=http://192.168.1.100:9000
+S3_ACCESS_KEY=replace-with-access-key
+S3_SECRET_KEY=replace-with-secret-key
+S3_BUCKET=images
+S3_PUBLIC_BASE_URL=https://img.example.com
 ```
 
-配置建议：
+可选参数（默认值见 .env.example）：
 
-| 参数 | 示例 |
+| 变量 | 含义 |
 | --- | --- |
-| accessKeyID | 专用 S3 access key |
-| secretAccessKey | 专用 S3 secret key |
-| bucketName | images |
-| endpoint | http://192.168.1.10:9000 |
-| region | us-east-1（按实际 S3 配置） |
-| pathStyleAccess | true |
-| rejectUnauthorized | true |
-| acl | private（以实际 S3 实现支持为准） |
-| uploadPath | `{year}/{month}/{sha256}.{extName}` |
-| outputURLPattern | `https://img.example.com/{path}` |
+| S3_REGION | 默认 us-east-1 |
+| S3_CONFIG_NAME | 命名配置，默认 default |
+| S3_PATH_STYLE | 默认 true，适用于 MinIO/RustFS |
+| S3_REJECT_UNAUTHORIZED | 默认 true；私有 CA 请考虑 NODE_EXTRA_CA_CERTS |
+| S3_ACL | 默认 private；按后端兼容性配置 |
+| S3_UPLOAD_PATH | 默认 `{year}/{month}/{sha256}.{extName}` |
+| S3_PUBLIC_BASE_URL | 自定义回显域名，如 https://img.example.com |
+| S3_OUTPUT_URL_PATTERN | 完整 URL 模板，优先于 BASE_URL |
+| S3_PROXY | 可选 HTTP 代理 |
 
-若 S3 和 PicGo 不在同一 Docker 网络，应使用容器可达的 LAN 地址，不能使用 127.0.0.1 或未解析的容器名称。自签名证书建议通过 NODE_EXTRA_CA_CERTS 配置受信 CA。RustFS 的 ACL 兼容性依版本而定，先做实际上传测试。
+环境变量在容器启动时通过 PicGo-Core SDK 更新指定名称的 aws-s3 配置并设置为默认图床。其他已存在配置保留；同名配置以环境变量为准。修改 .env 后执行：
 
-S3 插件 npm 名为 picgo-plugin-s3，实际 uploader ID 为 aws-s3。上面创建名为 rustfs 的配置，MinIO 可类似创建名为 minio 的配置。启用 Path Style 时，v1.5.2 源码的 {path} 已经包含桶名称，因此不要再额外拼接 {bucket}，否则会产生重复路径。自定义域名仅改变返回 URL，需自行配置 DNS 与反代。
+```sh
+docker compose up -d --force-recreate
+```
 
-私有桶返回的 URL 不是预签名 URL；应使用独立鉴权读取网关，或按业务需求设置受限的读取策略。不要将整个存储服务公开。默认图床可能为 PicGo Cloud，完成 S3 配置之前不要发送私密图片。
+S3_PUBLIC_BASE_URL 自动拼接 /{path}；Path Style 下插件 v1.5.2 的 {path} 本身包含桶名称。例如返回 https://img.example.com/images/2026/12/test.png。若需要自定义子路径或完整模板，设置 S3_OUTPUT_URL_PATTERN（如 `https://img.example.com/gallery/{path}`）。两个参数均为空则返回 S3 原始 URL。自定义域名需另行配置 DNS 和反代；私有桶需读取鉴权，返回 URL 不是预签名地址。RustFS 的 ACL 兼容性依版本而定，先做实际上传测试。
+
+默认 env 模式要求 S3_ENDPOINT、S3_ACCESS_KEY、S3_SECRET_KEY、S3_BUCKET 和 PICGO_SERVER_SECRET；缺失时启动失败，避免误用默认云图床。已有配置且不想从环境变量覆盖时设置 PICGO_S3_MODE=manual，API token 仍必填。环境变量可通过 Docker inspect 查看，同时凭证会保存至命名卷中的 config.json；请保护 .env、Docker 管理权限和备份。建议仅对可信局域网客户端开放。
+
+若 S3 和 PicGo 不在同一 Docker 网络，应使用容器可达的 LAN 地址，不能使用 127.0.0.1 或未解析的容器名称。
 
 ## 调用
 

@@ -10,6 +10,9 @@ USER node
 RUN picgo add "s3@${S3_PLUGIN_VERSION}" \
     && node -e 'const p=require("/home/node/.picgo/node_modules/picgo-plugin-s3/package.json"); if(p.version!==process.argv[1]) process.exit(1)' "${S3_PLUGIN_VERSION}" \
     && npm cache clean --force
+COPY picgo-configure.cjs /usr/local/bin/picgo-configure.cjs
+COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/picgo-entrypoint.sh
+ENTRYPOINT ["/usr/local/bin/picgo-entrypoint.sh"]
 EXPOSE 36677
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD ["node","-e","fetch('http://127.0.0.1:36677/heartbeat',{method:'POST'}).then(async r=>{if(!r.ok||!(await r.json()).success)process.exit(1)}).catch(()=>process.exit(1))"]
 CMD ["picgo", "server", "--host", "0.0.0.0", "--port", "36677"]

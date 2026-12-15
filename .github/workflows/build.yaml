@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -37,7 +37,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cid=$(docker run -d -e PICGO_SERVER_SECRET=ci-smoke-token -p 127.0.0.1:36677:36677 picgo-core-docker:smoke)
+          cid=$(docker run -d -e PICGO_SERVER_SECRET=ci-smoke-token \
+            -e S3_ENDPOINT=http://s3.invalid:9000 -e S3_ACCESS_KEY=ci-access -e S3_SECRET_KEY=ci-secret \
+            -e S3_BUCKET=ci-images -e S3_CONFIG_NAME=ci-profile -e S3_PUBLIC_BASE_URL=https://img.example.test \
+            -p 127.0.0.1:36677:36677 picgo-core-docker:smoke)
           trap 'docker logs "$cid" || true; docker rm -f "$cid" >/dev/null || true' EXIT
           for i in $(seq 1 30); do
             if curl -fsS -X POST http://127.0.0.1:36677/heartbeat | jq -e '.success == true and .result == "alive"'; then
@@ -48,7 +51,7 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:36677/heartbeat | jq -e '.success == true and .result == "alive"'
           code=$(curl -sS -o /tmp/picgo-denied.json -w '%{http_code}' -X POST http://127.0.0.1:36677/upload)
           test "$code" = 401
-          docker exec "$cid" node -e 'if(process.getuid()===0)process.exit(1); require("/home/node/.picgo/node_modules/picgo-plugin-s3")'
+          docker exec "$cid" node -e 'if(process.getuid()===0)process.exit(1); require("/home/node/.picgo/node_modules/picgo-plugin-s3"); const {PicGo}=require("/usr/local/lib/node_modules/picgo"); const p=new PicGo(); const c=p.uploaderConfig.getActiveConfig("aws-s3"); if(p.getConfig("picBed.current")!=="aws-s3"||c._configName!=="ci-profile"||c.endpoint!=="http://s3.invalid:9000"||c.bucketName!=="ci-images"||c.outputURLPattern!=="https://img.example.test/{path}"||c.pathStyleAccess!==true)process.exit(1)'
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
