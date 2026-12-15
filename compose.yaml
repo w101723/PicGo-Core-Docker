@@ -1,0 +1,19 @@
+services:
+  picgo:
+    image: ghcr.io/w101723/picgo-core-docker:latest
+    container_name: picgo
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PICGO_BIND_IP:-0.0.0.0}:${PICGO_PORT:-36677}:36677"
+    environment:
+      TZ: Asia/Shanghai
+      PICGO_SERVER_SECRET: "${PICGO_SERVER_SECRET:?Set PICGO_SERVER_SECRET in .env}"
+    volumes:
+      - picgo-data:/home/node/.picgo
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  picgo-data:
